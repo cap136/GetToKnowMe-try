@@ -80,6 +80,8 @@ function draw() {
     const v = a.scale || 3;
     body = `<div class="scale"><div class="scale-l"><span>${esc((q.options[0] || {}).label || "")}</span><span>${esc((q.options[1] || {}).label || "")}</span></div>
       <div class="scale-b">${[1, 2, 3, 4, 5].map(n => `<button class="sb ${a.scale === n ? "sel" : ""}" data-n="${n}">${n}</button>`).join("")}</div></div>`;
+  } else if (NEW_TYPES.includes(T)) {
+    body = newTypeBody(q, a);
   } else if (T === "text") {
     body = `<input class="big-in" id="txt" value="${esc(a.text || "")}" placeholder="Type your answer">`;
   } else if (T === "longtext") {
@@ -112,6 +114,7 @@ function draw() {
     $$(".chip").forEach(x => x.classList.toggle("sel", pk.includes(x.dataset.o)));
   });
   $$(".sb").forEach(b => b.onclick = () => { R.answers[q.id] = Object.assign(a, { scale: +b.dataset.n, skipped: false }); $$(".sb").forEach(x => x.classList.toggle("sel", x === b)); });
+  $$("#app [data-act]").forEach(b => b.onclick = () => { collect(q, a); newTypeTap(q, a, b); R.answers[q.id] = a; draw(); });
   wirePhotos(q, a); wireLinks(q, a);
   $("#back").onclick = back;
   $("#skip").onclick = () => { R.answers[q.id] = { skipped: true }; answered(); };
@@ -124,7 +127,9 @@ function collect(q, a) {
   if ($("#txt")) a.text = $("#txt").value.trim();
   if ($("#other")) a.other = $("#other").value.trim();
   if ($("#note")) a.note = $("#note").value.trim();
-  const empty = !(a.picked && a.picked.length) && !a.text && !a.other && !a.scale && !(a.photos && a.photos.length) && !(a.links && a.links.length) && !a.note;
+  if ($("#numIn")) a.num = $("#numIn").value === "" ? "" : +$("#numIn").value;
+  if (NEW_TYPES.includes(q.type)) a.picked = derivePicked(q, a);
+  const empty = !answeredAny(q, a) && !(a.picked && a.picked.length) && !a.text && !a.other && !a.scale && !(a.photos && a.photos.length) && !(a.links && a.links.length) && !a.note;
   a.skipped = empty;
   R.answers[q.id] = a;
 }

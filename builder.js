@@ -73,8 +73,8 @@ function surveysTab() {
 }
 
 /* which set is open, and what the preview is showing */
-let FOCUS = null, VIEW = jget("view", "one"), PV = null, PVPICK = {}, PVBACK = [];
-function pvReset() { PV = null; PVPICK = {}; PVBACK = []; }
+let FOCUS = null, VIEW = jget("view", "one"), PV = null, PVPICK = {}, PVANS = {}, PVBACK = [];
+function pvReset() { PV = null; PVPICK = {}; PVANS = {}; PVBACK = []; }
 function topOf(q) { while (q && q.parent) q = qById(q.parent); return q; }
 function focusId() {
   const bigs = bigQs2(SV);
@@ -163,10 +163,10 @@ function pvQ() { if (PV === "start" || (PV && qById(PV))) return PV; return focu
 function tryType(q, t) {
   const c = JSON.parse(JSON.stringify(q)); c.type = t;
   if (t === "thisorthat") c.options = HAS_OPTIONS(q.type) && q.options.length >= 2 ? q.options.slice(0, 2) : q.type === "scale" ? q.options : blankQ(t).options;
-  else if (t === "choose" || t === "multi") c.options = HAS_OPTIONS(q.type) ? q.options : blankQ(t).options;
+  else if (LIST_TYPES.includes(t)) c.options = HAS_OPTIONS(q.type) ? q.options : blankQ(t).options;
   else if (t === "scale") c.options = q.type === "scale" ? q.options : blankQ("scale").options;
   else c.options = [];
-  return c;
+  return typeDefaults(c);
 }
 function renderPreview(over, label) {
   const box = $("#pv"); if (!box) return;
@@ -196,7 +196,8 @@ function renderPreview(over, label) {
       ${q.other !== false ? `<label class="field">Something else?<input disabled placeholder="Type it here"></label>` : ""}`;
   } else if (T === "scale") {
     body = `<div class="scale"><div class="scale-l"><span>${esc((q.options[0] || {}).label || "")}</span><span>${esc((q.options[1] || {}).label || "")}</span></div><div class="scale-b">${[1, 2, 3, 4, 5].map(n => `<button class="sb ${picks.includes("s" + n) ? "sel" : ""}" data-o="s${n}">${n}</button>`).join("")}</div></div>`;
-  } else if (T === "text") body = `<input class="big-in" disabled placeholder="Type your answer">`;
+  } else if (NEW_TYPES.includes(T)) body = newTypeBody(q, PVANS[q.id] || {});
+  else if (T === "text") body = `<input class="big-in" disabled placeholder="Type your answer">`;
   else if (T === "longtext") body = `<textarea class="big-in" rows="4" disabled placeholder="Type your answer"></textarea>`;
   const e = q.extras || {};
   if (T === "photos" || e.photo) body += `<div class="ph">${T !== "photos" ? `<p class="muted sm">Add a picture (optional)</p>` : ""}<div class="ph-grid"><div class="ph-add">+ Add photos</div></div></div>`;
@@ -214,18 +215,21 @@ function renderPreview(over, label) {
     if (T === "multi") p = p.includes(v) ? p.filter(x => x !== v) : p.concat(v); else p = [v];
     PVPICK[q.id] = p; renderPreview();
   });
+  $$("#pv [data-act]").forEach(b => b.onclick = () => { const a = newTypeTap(q, PVANS[q.id] || (PVANS[q.id] = {}), b); PVPICK[q.id] = a.picked; renderPreview(); });
+  const ni = $("#pv #numIn"); if (ni) ni.oninput = () => { const a = PVANS[q.id] || (PVANS[q.id] = {}); a.num = ni.value; };
   $$("#pv [data-go]").forEach(b => b.onclick = () => pvGo(b.dataset.go));
 }
 function nextStrip(q) {
   const picks = PVPICK[q.id] || [];
-  const needsPick = HAS_OPTIONS(q.type) || q.type === "scale";
-  const answered = picks.length > 0 || !needsPick;
+  const isNew = NEW_TYPES.includes(q.type) && q.type !== "number";
+  const needsPick = HAS_OPTIONS(q.type) || q.type === "scale" || isNew;
+  const answered = isNew ? answeredAny(q, PVANS[q.id]) : picks.length > 0 || !needsPick;
   const fu = SV.questions.filter(x => !x.hidden && x.parent === q.id && (x.when === "*" ? answered : picks.includes(x.when)));
   // after this one's follow-ups: the next big question
   const top = topOf(q), bigs = bigQs(SV), nb = bigs[bigs.findIndex(b => top && b.id === top.id) + 1];
   const items = fu.map(x => `<button class="pv-next fu" data-go="${x.id}"><small>Follow-up</small>${esc(x.text)}</button>`);
   if (!q.parent || !fu.length) items.push(nb ? `<button class="pv-next" data-go="${nb.id}"><small>${fu.length ? "Then the next big question" : "Next big question"}</small>${esc(nb.text)}</button>` : `<div class="pv-next end"><small>Then</small>They're done and see their About Me page.</div>`);
-  return `<div class="pv-strip">${needsPick && !picks.length ? `<p class="muted sm">Tap an answer above to see where it leads.</p>` : ""}<p class="lab">Next they see</p>${items.join("")}</div>`;
+  return `<div class="pv-strip">${needsPick && !answered ? `<p class="muted sm">Tap an answer above to see where it leads.</p>` : ""}<p class="lab">Next they see</p>${items.join("")}</div>`;
 }
 function pvGo(id) {
   PVBACK.push(pvQ()); PV = id;
@@ -243,7 +247,7 @@ function qCard(q) {
   const t = TYPES[q.type] || TYPES.text;
   const opts = HAS_OPTIONS(q.type);
   const branches = [];
-  if (opts) q.options.forEach(o => branches.push({ when: o.id, label: "If they pick “" + o.label + "”" }));
+  if (opts) q.options.forEach(o => branches.push({ when: o.id, label: branchLabel(q, o) }));
   if (q.type === "thisorthat" && q.both) { branches.push({ when: "both", label: "If they pick “Both”" }); branches.push({ when: "neither", label: "If they pick “Neither”" }); }
   branches.push({ when: "*", label: opts ? "After any answer" : "After they answer" });
   return `<div class="qc ${q.hidden ? "hid" : ""} ${q.parent ? "" : "isbig"} ${SEL === q.id ? "sel" : ""}" data-q="${q.id}">
@@ -265,6 +269,10 @@ function qCard(q) {
   </div>`;
 }
 function extrasLine(q) {
+  const det = q.type === "rank" ? `They rank their top ${Math.min(q.rankMax || 3, q.options.length)}.` : q.type === "rateeach" ? `1 = ${(q.ends || [])[0] || ""}, 5 = ${(q.ends || [])[1] || ""}.` : q.type === "sort" ? `Sorted into: ${(q.buckets || []).join(" · ")}.` : q.type === "number" && q.unit ? `Shows “${q.unit}” after the number.` : "";
+  return (det ? `<p class="muted sm xl">${esc(det)}</p>` : "") + extrasLine0(q);
+}
+function extrasLine0(q) {
   const e = q.extras || {}; const on = [e.note && "a note", e.photo && "photos", e.link && "links"].filter(Boolean);
   const more = [q.type === "thisorthat" && q.both ? "Both / Neither buttons" : ""].filter(Boolean);
   return on.length || more.length ? `<p class="muted sm xl">${on.length ? "They can also add " + on.join(", ") + "." : ""} ${more.join(" ")}</p>` : "";
@@ -328,6 +336,10 @@ function openBox(id, anchor) {
     <label class="field">Helper line (optional)<input id="fbHelp" value="${esc(q.help || "")}" placeholder="Shows under the question"></label>
     ${q.type === "thisorthat" ? `<label class="tog"><input type="checkbox" id="fbBoth" ${q.both ? "checked" : ""}><span>Add Both and Neither buttons</span></label>` : ""}
     ${q.type === "choose" || q.type === "multi" ? `<label class="tog"><input type="checkbox" id="fbOther" ${q.other !== false ? "checked" : ""}><span>Show a "Something else?" box</span></label>` : ""}
+    ${q.type === "rank" ? `<label class="field">How many they put in order<select id="fbRank">${[2, 3, 4, 5].filter(n => n <= Math.max(2, q.options.length)).map(n => `<option ${Math.min(q.rankMax || 3, q.options.length) === n ? "selected" : ""}>${n}</option>`).join("")}</select></label>` : ""}
+    ${q.type === "rateeach" ? `<p class="lab">Words at each end</p><div class="row"><input class="fb-in" data-end="0" value="${esc((q.ends || [])[0] || "")}" placeholder="1 means…"><input class="fb-in" data-end="1" value="${esc((q.ends || [])[1] || "")}" placeholder="5 means…"></div>` : ""}
+    ${q.type === "sort" ? `<p class="lab">The three groups</p><div class="row">${(q.buckets || []).map((b, k) => `<input class="fb-in" data-bk="${k}" value="${esc(b)}">`).join("")}</div><p class="muted sm">Follow-ups go with the first group.</p>` : ""}
+    ${q.type === "number" ? `<label class="field">Word after the number (optional)<input id="fbUnit" value="${esc(q.unit || "")}" placeholder="like pets, siblings, hours"></label>` : ""}
     <p class="lab">They can also add</p>
     <div class="row wrapr">${q.type !== "longtext" ? `<label class="tog"><input type="checkbox" data-x="note" ${e.note ? "checked" : ""}><span>A note</span></label>` : ""}${q.type !== "photos" ? `<label class="tog"><input type="checkbox" data-x="photo" ${e.photo ? "checked" : ""}><span>Photos</span></label>` : ""}${q.type !== "links" ? `<label class="tog"><input type="checkbox" data-x="link" ${e.link ? "checked" : ""}><span>Links or videos</span></label>` : ""}</div>
     ${HAS_OPTIONS(q.type) ? `<p class="lab">Pictures on choices (optional)</p>${q.options.map(o => `<div class="oimg"><span>${esc(o.label)}</span>${o.img ? `<img src="${esc(o.img)}" alt="">` : ""}<input data-oimg="${o.id}" value="${esc(o.img || "")}" placeholder="Paste a picture link">${apiUrl() && PIN ? `<label class="btn sm">Upload<input type="file" accept="image/*" hidden data-oup="${o.id}"></label>` : ""}${emojisOn() ? `<input class="em" data-oem="${o.id}" value="${esc(o.emoji || "")}" placeholder="Emoji" maxlength="4">` : ""}</div>`).join("")}` : ""}
@@ -341,6 +353,10 @@ function openBox(id, anchor) {
     b.onmouseleave = () => renderPreview(); });
   $("#fbHelp").onchange = ev => { q.help = ev.target.value.trim(); done(); };
   if ($("#fbBoth")) $("#fbBoth").onchange = ev => { q.both = ev.target.checked; done(); };
+  if ($("#fbRank")) $("#fbRank").onchange = ev => { q.rankMax = +ev.target.value; PVANS[q.id] = {}; done(); };
+  $$("[data-end]", box).forEach(i => i.onchange = () => { q.ends[+i.dataset.end] = i.value.trim() || (i.dataset.end === "0" ? "Not at all" : "A lot"); done(); });
+  $$("[data-bk]", box).forEach(i => i.onchange = () => { q.buckets[+i.dataset.bk] = i.value.trim() || ["Love it", "It's OK", "Not for me"][+i.dataset.bk]; done(); });
+  if ($("#fbUnit")) $("#fbUnit").onchange = ev => { q.unit = ev.target.value.trim(); done(); };
   if ($("#fbOther")) $("#fbOther").onchange = ev => { q.other = ev.target.checked; save(); };
   $$("[data-x]", box).forEach(c => c.onchange = () => { e[c.dataset.x] = c.checked; done(); });
   $$("[data-oimg]", box).forEach(i => i.onchange = () => { q.options.find(o => o.id === i.dataset.oimg).img = i.value.trim(); done(); });
@@ -380,9 +396,10 @@ function changeType(q, t) {
     else if (had && q.options.length >= 2) { /* from a scale: keep the two end labels */ }
     else q.options = [{ id: uid("o"), label: "This" }, { id: uid("o"), label: "That" }];
   }
-  else if (t === "choose" || t === "multi") { if (!had || !q.options.length) q.options = blankQ(t).options; }
+  else if (LIST_TYPES.includes(t)) { if (!HAS_OPTIONS(old) || !q.options.length) q.options = blankQ(t).options; }
   else if (t === "scale") { q.options = [{ id: uid("o"), label: "Not at all" }, { id: uid("o"), label: "A lot" }]; }
   if (!HAS_OPTIONS(t)) { SV.questions.filter(x => x.parent === q.id && x.when !== "*").forEach(x => x.when = "*"); if (t !== "scale") q.options = []; }
+  typeDefaults(q); delete PVANS[q.id]; delete PVPICK[q.id];
 }
 function moveQ(q, parent, when) {
   const block = [q, ...descendants(q.id)];
@@ -444,7 +461,8 @@ function results(list) {
       rs.forEach(r => { const a = (r.answers || {})[q.id]; if (!a || a.skipped) return; n++; (a.picked || []).forEach(p => counts[p] = (counts[p] || 0) + 1); if (a.scale) counts["s" + a.scale] = (counts["s" + a.scale] || 0) + 1; });
       if (!n) return "";
       const items = q.type === "scale" ? [1, 2, 3, 4, 5].map(k => [String(k), counts["s" + k] || 0]) : q.options.map(o => [o.label, counts[o.id] || 0]).concat(q.both ? [["Both", counts.both || 0], ["Neither", counts.neither || 0]] : []);
-      return `<div class="res"><p><b>${esc(q.text)}</b> <span class="muted sm">${n} answered</span></p>${items.map(([l, c]) => `<div class="bar"><span>${esc(l)}</span><i style="width:${Math.round(100 * c / n)}%"></i><b>${c}</b></div>`).join("")}</div>`;
+      const cap = { rank: " · bars = times put #1", rateeach: " · bars = rated 4 or 5", sort: " · bars = put in “" + ((q.buckets || [])[0] || "") + "”", mostleast: " · bars = picked as most" }[q.type] || "";
+      return `<div class="res"><p><b>${esc(q.text)}</b> <span class="muted sm">${n} answered${esc(cap)}</span></p>${items.map(([l, c]) => `<div class="bar"><span>${esc(l)}</span><i style="width:${Math.round(100 * c / n)}%"></i><b>${c}</b></div>`).join("")}</div>`;
     }).join("");
   }).join("");
   showModal(`<h2>Results</h2>${groups || `<p class="muted">No answers to count yet.</p>`}`);
