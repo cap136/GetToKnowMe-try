@@ -50,22 +50,50 @@ function render() { if (TAB === "surveys") return surveysTab(); if (TAB === "res
 /* ---------- Surveys tab ---------- */
 function shareLink(s) { return location.href.replace(/builder\.html.*$/, "") + "?s=" + encodeURIComponent(s.id); }
 function surveysTab() {
-  $("#app").innerHTML = `<div class="split">
+  $("#app").innerHTML = `<div class="split3">
     <aside class="side">
       <div class="side-h"><b>Surveys</b><button class="btn sm" id="newS">+ New</button></div>
       <div id="sList">${SURVEYS.map(s => `<button class="slist ${s === SV ? "on" : ""} ${s.active === false ? "off" : ""}" data-id="${esc(s.id)}"><b>${esc(s.title)}</b><small>${esc(s.audience || "")}${s.active === false ? " · off" : ""}</small></button>`).join("")}</div>
+      <div class="side-h ol-h"><b>Questions</b><button class="btn sm" id="olAdd">+ Add</button></div>
+      <div id="outline"></div>
     </aside>
-    <section id="ed"></section></div>`;
-  $$(".slist").forEach(b => b.onclick = () => { SV = SURVEYS.find(s => s.id === b.dataset.id); jset("lastSurvey", SV.id); closeBox(); surveysTab(); });
-  $("#newS").onclick = () => { const s = { id: uid("s"), title: "New survey", intro: "Pick what fits you best. There are no wrong answers.", audience: "", active: true, askName: true, askGroup: false, questions: [Object.assign(blankQ("thisorthat"), { text: "This or that?" })] }; SURVEYS.push(s); SV = s; save(); surveysTab(); };
+    <section id="ed"></section>
+    <aside class="pvcol" id="pvcol">
+      <div class="pv-h"><b>What they see</b><span class="sp"></span><button class="mini" id="pvBack" hidden>‹ Back</button><button class="mini" id="pvRestart">Start over</button></div>
+      <div class="phone"><div class="pvscreen" id="pv"></div></div>
+      <p class="muted sm pv-tip">Tap answers in here to see where each one leads.</p>
+    </aside></div>`;
+  $$(".slist").forEach(b => b.onclick = () => { SV = SURVEYS.find(s => s.id === b.dataset.id); jset("lastSurvey", SV.id); FOCUS = null; pvReset(); closeBox(); surveysTab(); });
+  $("#newS").onclick = () => { const s = { id: uid("s"), title: "New survey", intro: "Pick what fits you best. There are no wrong answers.", audience: "", active: true, askName: true, askGroup: false, questions: [Object.assign(blankQ("thisorthat"), { text: "This or that?" })] }; SURVEYS.push(s); SV = s; FOCUS = "start"; pvReset(); save(); surveysTab(); };
+  $("#olAdd").onclick = () => addQ("", "");
+  $("#pvRestart").onclick = () => { pvReset(); PV = "start"; renderPreview(); };
+  $("#pvBack").onclick = () => { const b = PVBACK.pop(); if (!b) return; PV = b; const t = b === "start" ? "start" : (topOf(qById(b)) || {}).id; if (VIEW === "one" && t && t !== FOCUS) { FOCUS = t; jset("focus:" + SV.id, t); editor(); } else renderPreview(); };
   window.Sortable && new Sortable($("#sList"), { animation: 150, delay: 150, delayOnTouchOnly: true, onEnd: () => { const ids = $$("#sList .slist").map(b => b.dataset.id); SURVEYS.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); save(); } });
   editor();
 }
 
-function editor() {
-  const s = SV; if (!s) { $("#ed").innerHTML = `<p class="muted">Make a survey to start.</p>`; return; }
+/* which set is open, and what the preview is showing */
+let FOCUS = null, VIEW = jget("view", "one"), PV = null, PVPICK = {}, PVBACK = [];
+function pvReset() { PV = null; PVPICK = {}; PVBACK = []; }
+function topOf(q) { while (q && q.parent) q = qById(q.parent); return q; }
+function focusId() {
+  const bigs = bigQs2(SV);
+  if (!FOCUS) FOCUS = jget("focus:" + SV.id, "");
+  if (FOCUS !== "start" && !bigs.some(q => q.id === FOCUS)) FOCUS = bigs[0] ? bigs[0].id : "start";
+  return FOCUS;
+}
+function setFocus(id, keepPv) {
+  FOCUS = id; jset("focus:" + SV.id, id);
+  if (!keepPv) { PV = id; PVBACK = []; }
+  closeBox(); editor();
+  if (VIEW === "all" && id !== "start") { const c = $(`.qc[data-q="${id}"]`); if (c) c.scrollIntoView({ block: "start", behavior: "smooth" }); }
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+function order() { return ["start"].concat(bigQs2(SV).map(q => q.id)); }
+
+function sheadHTML(s) {
   const link = shareLink(s);
-  $("#ed").innerHTML = `<div class="card shead">
+  return `<div class="card shead">
       <h1 class="ce" contenteditable="true" data-f="title">${esc(s.title)}</h1>
       <p class="ce muted" contenteditable="true" data-f="audience" data-ph="Who it's for (like Students, Staff, Families)">${esc(s.audience || "")}</p>
       <p class="ce" contenteditable="true" data-f="intro" data-ph="A line people see before they start">${esc(s.intro || "")}</p>
@@ -74,20 +102,139 @@ function editor() {
         <label class="tog"><input type="checkbox" data-k="askName" ${s.askName !== false ? "checked" : ""}><span>Ask their name</span></label>
         <label class="tog"><input type="checkbox" data-k="askGroup" ${s.askGroup ? "checked" : ""}><span>Ask class, room or team</span></label>
       </div>
-      <div class="sharerow"><input readonly value="${esc(link)}" id="shareIn"><button class="btn sm" id="copyLink">Copy link</button><a class="btn sm" target="_blank" href="${esc(link)}&preview=1">Preview</a>
+      <div class="sharerow"><input readonly value="${esc(link)}" id="shareIn"><button class="btn sm" id="copyLink">Copy link</button><a class="btn sm" target="_blank" href="${esc(link)}&preview=1">Open full preview</a>
       <span class="sp"></span><button class="btn sm ghost" id="dupS">Duplicate</button><button class="btn sm ghost bad" id="delS">Delete survey</button></div>
-    </div>
-    <p class="muted sm howto">Tap words to change them. Drag cards and choices to move them. Tap a question's type button (or the dots) for more settings. Follow-ups show up only when someone picks that answer, then the survey goes on to the next big question.</p>
-    <div class="kids big" data-parent="" data-when="">${bigQs2(s).map(q => qCard(q)).join("")}</div>
-    <button class="btn pri addbig" data-add-parent="" data-add-when="">+ Add a big question</button>`;
-  // survey fields
-  $$("#ed .shead .ce").forEach(el => { el.onblur = () => { s[el.dataset.f] = el.textContent.trim(); save(); if (el.dataset.f === "title" || el.dataset.f === "audience") $$(".slist.on b, .slist.on small").length && refreshSide(); }; el.onkeydown = e => { if (e.key === "Enter" && el.tagName === "H1") { e.preventDefault(); el.blur(); } }; });
+    </div>`;
+}
+function wireShead(s) {
+  if (!$("#ed .shead")) return;
+  const link = shareLink(s);
+  $$("#ed .shead .ce").forEach(el => {
+    el.oninput = () => { s[el.dataset.f] = el.textContent.trim(); if (PV === "start" || pvQ() === "start") renderPreview(); };
+    el.onblur = () => { s[el.dataset.f] = el.textContent.trim(); save(); refreshSide(); };
+    el.onkeydown = e => { if (e.key === "Enter" && el.tagName === "H1") { e.preventDefault(); el.blur(); } };
+    el.onfocus = () => { if (PV !== "start") { PV = "start"; renderPreview(); } };
+  });
   $$("#ed .shead [data-k]").forEach(c => c.onchange = () => { s[c.dataset.k] = c.checked; save(); refreshSide(); });
   $("#copyLink").onclick = () => { navigator.clipboard.writeText(link).then(() => toast("Link copied")); };
-  $("#dupS").onclick = () => { const c = JSON.parse(JSON.stringify(s)); c.id = uid("s"); c.title = s.title + " (copy)"; const map = {}; c.questions.forEach(q => { map[q.id] = uid("q"); }); c.questions.forEach(q => { q.id = map[q.id]; if (q.parent) q.parent = map[q.parent]; }); SURVEYS.push(c); SV = c; save(); surveysTab(); };
-  $("#delS").onclick = () => confirmBox(`Delete "${s.title}"? Its answers stay in the sheet.`, "Delete", () => { SURVEYS = SURVEYS.filter(x => x !== s); SV = SURVEYS[0] || null; save(); surveysTab(); });
-  wireTree();
+  $("#dupS").onclick = () => { const c = JSON.parse(JSON.stringify(s)); c.id = uid("s"); c.title = s.title + " (copy)"; const map = {}; c.questions.forEach(q => { map[q.id] = uid("q"); }); c.questions.forEach(q => { q.id = map[q.id]; if (q.parent) q.parent = map[q.parent]; }); SURVEYS.push(c); SV = c; FOCUS = null; pvReset(); save(); surveysTab(); };
+  $("#delS").onclick = () => confirmBox(`Delete "${s.title}"? Its answers stay in the sheet.`, "Delete", () => { SURVEYS = SURVEYS.filter(x => x !== s); SV = SURVEYS[0] || null; FOCUS = null; pvReset(); save(); surveysTab(); });
 }
+
+function editor() {
+  const s = SV; if (!s) { $("#ed").innerHTML = `<p class="muted">Make a survey to start.</p>`; return; }
+  const f = focusId(), ord = order(), at = ord.indexOf(f), bigs = bigQs2(s);
+  const head = `<div class="ed-h card">
+      <button class="btn sm" id="edPrev" ${VIEW === "one" && at > 0 ? "" : "disabled"} title="Back one">‹</button>
+      <b>${VIEW === "all" ? "All questions" : f === "start" ? "Start screen" : `Question ${at} of ${bigs.length}`}</b>
+      <button class="btn sm" id="edNext" ${VIEW === "one" && at < ord.length - 1 ? "" : "disabled"} title="Next one">›</button>
+      <span class="sp"></span>
+      <div class="seg"><button data-view="one" class="${VIEW === "one" ? "on" : ""}">One at a time</button><button data-view="all" class="${VIEW === "all" ? "on" : ""}">All</button></div>
+    </div>`;
+  const how = `<p class="muted sm howto">Tap words to change them. Tap a question to see it in the preview. Tap its type button (or the dots) for more settings. Follow-ups only show when someone picks that answer.</p>`;
+  let body;
+  if (VIEW === "all") body = sheadHTML(s) + how + `<div class="kids big" data-parent="" data-when="">${bigs.map(q => qCard(q)).join("")}</div><button class="btn pri addbig" data-add-parent="" data-add-when="">+ Add a big question</button>`;
+  else if (f === "start") body = sheadHTML(s) + `<div class="row"><span class="sp"></span>${bigs.length ? `<button class="btn pri" id="edFirst">Go to question 1 ›</button>` : `<button class="btn pri addbig" data-add-parent="" data-add-when="">+ Add the first question</button>`}</div>`;
+  else body = how + `<div class="kids big" data-parent="" data-when="">${qCard(qById(f))}</div>
+      <div class="row"><button class="btn addbig" data-add-parent="" data-add-when="">+ Add a big question after this one</button><span class="sp"></span>${at < ord.length - 1 ? `<button class="btn pri" id="edNext2">Next question ›</button>` : ""}</div>`;
+  $("#ed").innerHTML = head + body;
+  $("#edPrev").onclick = () => setFocus(ord[at - 1]);
+  $("#edNext").onclick = () => setFocus(ord[at + 1]);
+  if ($("#edNext2")) $("#edNext2").onclick = () => setFocus(ord[at + 1]);
+  if ($("#edFirst")) $("#edFirst").onclick = () => setFocus(ord[1]);
+  $$(".seg button").forEach(b => b.onclick = () => { VIEW = b.dataset.view; jset("view", VIEW); closeBox(); editor(); });
+  wireShead(s);
+  wireTree();
+  outline();
+  renderPreview();
+}
+
+function outline() {
+  const el = $("#outline"); if (!el) return;
+  const f = focusId(), bigs = bigQs2(SV);
+  el.innerHTML = `<button class="oli start ${f === "start" ? "on" : ""}" data-f="start"><span class="oln">S</span><span class="olt"><b>Start screen</b><small>Title, intro, name</small></span></button>` +
+    bigs.map((q, i) => { const n = descendants(q.id).length; return `<button class="oli ${f === q.id ? "on" : ""} ${q.hidden ? "hid" : ""}" data-f="${q.id}"><span class="oln">${i + 1}</span><span class="olt"><b>${esc(q.text)}</b><small>${esc((TYPES[q.type] || TYPES.text).name)}${n ? ` · ${n} follow-up${n > 1 ? "s" : ""}` : ""}${q.hidden ? " · hidden" : ""}</small></span></button>`; }).join("");
+  $$(".oli", el).forEach(b => b.onclick = () => setFocus(b.dataset.f));
+  window.Sortable && new Sortable(el, { draggable: ".oli:not(.start)", animation: 150, delay: 120, delayOnTouchOnly: true, onEnd: () => { reorderSlot($$(".oli:not(.start)", el).map(b => b.dataset.f)); editor(); } });
+}
+
+/* ---------- live preview: draws the question the way people see it ---------- */
+function pvQ() { if (PV === "start" || (PV && qById(PV))) return PV; return focusId(); }
+function tryType(q, t) {
+  const c = JSON.parse(JSON.stringify(q)); c.type = t;
+  if (t === "thisorthat") c.options = HAS_OPTIONS(q.type) && q.options.length >= 2 ? q.options.slice(0, 2) : q.type === "scale" ? q.options : blankQ(t).options;
+  else if (t === "choose" || t === "multi") c.options = HAS_OPTIONS(q.type) ? q.options : blankQ(t).options;
+  else if (t === "scale") c.options = q.type === "scale" ? q.options : blankQ("scale").options;
+  else c.options = [];
+  return c;
+}
+function renderPreview(over, label) {
+  const box = $("#pv"); if (!box) return;
+  $("#pvBack").hidden = !PVBACK.length || !!over;
+  const id = over ? over.id : pvQ();
+  $$(".qc.pv").forEach(c => c.classList.remove("pv"));
+  $$(".oli.pvon").forEach(c => c.classList.remove("pvon"));
+  if (id === "start") {
+    const s = SV;
+    box.innerHTML = `<div class="card start"><h1>${esc(s.title)}</h1><p>${esc(s.intro || "")}</p>
+      ${s.askName !== false ? `<label class="field">Your name<input disabled placeholder="First name is fine"></label>` : ""}
+      ${s.askGroup ? `<label class="field">${esc(s.groupLabel || "Class, room or team")}<input disabled></label>` : ""}
+      <div class="row"><button class="btn pri big" id="pvGo">Start</button></div>
+      <p class="muted sm">${bigQs(s).length} big questions. Your answers open up more questions about what you like.</p></div>`;
+    const o = $('.oli[data-f="start"]'); if (o) o.classList.add("pvon");
+    $("#pvGo").onclick = () => { const b = bigQs(SV)[0]; if (b) pvGo(b.id); };
+    return;
+  }
+  const q = over || qById(id); if (!q) { box.innerHTML = ""; return; }
+  const picks = PVPICK[q.id] || [], T = q.type, emo = emojisOn();
+  let body = "";
+  if (T === "thisorthat") {
+    body = `<div class="tot">${q.options.slice(0, 2).map((o, k) => `<button class="tcard ${k ? "b" : "a"} ${picks.includes(o.id) ? "sel" : ""}" data-o="${o.id}">${o.img ? `<img src="${esc(o.img)}" alt="">` : ""}${o.emoji && emo ? `<i class="em">${esc(o.emoji)}</i>` : ""}<span>${esc(o.label)}</span></button>`).join(`<span class="or">or</span>`)}</div>
+      ${q.both ? `<div class="row center"><button class="btn ${picks.includes("both") ? "sel" : ""}" data-o="both">Both</button><button class="btn ${picks.includes("neither") ? "sel" : ""}" data-o="neither">Neither</button></div>` : ""}`;
+  } else if (T === "choose" || T === "multi") {
+    body = `<div class="chips">${q.options.map(o => `<button class="chip ${picks.includes(o.id) ? "sel" : ""}" data-o="${o.id}">${o.img ? `<img src="${esc(o.img)}" alt="">` : ""}${o.emoji && emo ? `<i class="em">${esc(o.emoji)}</i>` : ""}${esc(o.label)}</button>`).join("")}</div>
+      ${q.other !== false ? `<label class="field">Something else?<input disabled placeholder="Type it here"></label>` : ""}`;
+  } else if (T === "scale") {
+    body = `<div class="scale"><div class="scale-l"><span>${esc((q.options[0] || {}).label || "")}</span><span>${esc((q.options[1] || {}).label || "")}</span></div><div class="scale-b">${[1, 2, 3, 4, 5].map(n => `<button class="sb ${picks.includes("s" + n) ? "sel" : ""}" data-o="s${n}">${n}</button>`).join("")}</div></div>`;
+  } else if (T === "text") body = `<input class="big-in" disabled placeholder="Type your answer">`;
+  else if (T === "longtext") body = `<textarea class="big-in" rows="4" disabled placeholder="Type your answer"></textarea>`;
+  const e = q.extras || {};
+  if (T === "photos" || e.photo) body += `<div class="ph">${T !== "photos" ? `<p class="muted sm">Add a picture (optional)</p>` : ""}<div class="ph-grid"><div class="ph-add">+ Add photos</div></div></div>`;
+  if (T === "links" || e.link) body += `<div class="lk">${T !== "links" ? `<p class="muted sm">Add a link (optional)</p>` : ""}<div class="lk-add"><input disabled placeholder="Paste a link"><button class="btn sm" disabled>Add</button></div></div>`;
+  if (e.note && T !== "longtext") body += `<label class="field">Anything to add?<textarea rows="2" disabled></textarea></label>`;
+  const bigs = bigQs(SV), top = topOf(qById(q.id) || q), bi = bigs.findIndex(b => top && b.id === top.id);
+  const prog = `<div class="prog">${bigs.map((b, k) => `<span class="${k < bi ? "done" : k === bi ? "now" : ""}"></span>`).join("")}</div><p class="muted sm center">${bi < 0 ? "Not shown: it's hidden" : `Big question ${bi + 1} of ${bigs.length}${q.parent ? " · follow-up" : ""}`}</p>`;
+  const hiddenNote = (qById(q.id) || q).hidden || (top && top.hidden) ? `<p class="pv-try">Hidden: people won't see this one.</p>` : "";
+  box.innerHTML = `${label ? `<p class="pv-try">${esc(label)}</p>` : ""}${hiddenNote}${prog}<div class="card q"><h2>${esc(q.text)}</h2>${q.help ? `<p class="muted">${esc(q.help)}</p>` : ""}${body}</div>${over ? "" : nextStrip(q)}`;
+  if (over) return;
+  const card = $(`.qc[data-q="${q.id}"]`); if (card) card.classList.add("pv");
+  const o = top && $(`.oli[data-f="${top.id}"]`); if (o) o.classList.add("pvon");
+  $$("#pv [data-o]").forEach(b => b.onclick = () => {
+    const v = b.dataset.o; let p = PVPICK[q.id] || [];
+    if (T === "multi") p = p.includes(v) ? p.filter(x => x !== v) : p.concat(v); else p = [v];
+    PVPICK[q.id] = p; renderPreview();
+  });
+  $$("#pv [data-go]").forEach(b => b.onclick = () => pvGo(b.dataset.go));
+}
+function nextStrip(q) {
+  const picks = PVPICK[q.id] || [];
+  const needsPick = HAS_OPTIONS(q.type) || q.type === "scale";
+  const answered = picks.length > 0 || !needsPick;
+  const fu = SV.questions.filter(x => !x.hidden && x.parent === q.id && (x.when === "*" ? answered : picks.includes(x.when)));
+  // after this one's follow-ups: the next big question
+  const top = topOf(q), bigs = bigQs(SV), nb = bigs[bigs.findIndex(b => top && b.id === top.id) + 1];
+  const items = fu.map(x => `<button class="pv-next fu" data-go="${x.id}"><small>Follow-up</small>${esc(x.text)}</button>`);
+  if (!q.parent || !fu.length) items.push(nb ? `<button class="pv-next" data-go="${nb.id}"><small>${fu.length ? "Then the next big question" : "Next big question"}</small>${esc(nb.text)}</button>` : `<div class="pv-next end"><small>Then</small>They're done and see their About Me page.</div>`);
+  return `<div class="pv-strip">${needsPick && !picks.length ? `<p class="muted sm">Tap an answer above to see where it leads.</p>` : ""}<p class="lab">Next they see</p>${items.join("")}</div>`;
+}
+function pvGo(id) {
+  PVBACK.push(pvQ()); PV = id;
+  const t = topOf(qById(id));
+  if (VIEW === "one" && t && t.id !== FOCUS) { FOCUS = t.id; jset("focus:" + SV.id, t.id); closeBox(); editor(); }
+  else renderPreview();
+  const c = $(`.qc[data-q="${id}"]`); if (c) c.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
 function refreshSide() { const b = $(`.slist[data-id="${CSS.escape(SV.id)}"]`); if (b) { b.querySelector("b").textContent = SV.title; b.querySelector("small").textContent = (SV.audience || "") + (SV.active === false ? " · off" : ""); b.classList.toggle("off", SV.active === false); } }
 function bigQs2(s) { return s.questions.filter(q => !q.parent); }
 function kidsOf(q, when) { return SV.questions.filter(x => x.parent === q.id && x.when === when); }
@@ -125,6 +272,12 @@ function extrasLine(q) {
 
 function wireTree() {
   const ed = $("#ed");
+  const live = (q, fn) => { fn(q); if (pvQ() === q.id) renderPreview(); else { PV = q.id; renderPreview(); } };
+  $$("[data-qt]", ed).forEach(el => { el.oninput = () => live(qById(el.dataset.qt), q => q.text = el.textContent.trim()); });
+  $$("[data-qhelp]", ed).forEach(el => { el.oninput = () => live(qById(el.dataset.qhelp), q => q.help = el.textContent.trim()); });
+  $$("[data-ol]", ed).forEach(el => { el.oninput = () => { const [qid, oid] = el.dataset.ol.split("|"); live(qById(qid), q => q.options.find(x => x.id === oid).label = el.textContent.trim()); }; });
+  // tap a question card to show it in the preview
+  $$(".qc", ed).forEach(c => c.addEventListener("click", e => { if (e.target.closest(".qc") !== c || e.target.closest(".link,[data-del],[data-hide]")) return; if (PV !== c.dataset.q) { PV = c.dataset.q; renderPreview(); } }));
   $$("[data-qt]", ed).forEach(el => { el.onblur = () => { const q = qById(el.dataset.qt); q.text = el.textContent.trim() || "Question"; save(); }; el.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); el.blur(); } }; });
   $$("[data-qhelp]", ed).forEach(el => { el.onblur = () => { qById(el.dataset.qhelp).help = el.textContent.trim(); save(); }; });
   $$("[data-ol]", ed).forEach(el => { el.onblur = () => { const [qid, oid] = el.dataset.ol.split("|"); const o = qById(qid).options.find(x => x.id === oid); o.label = el.textContent.trim() || "Choice"; save(); $$(`.br-h span`).length && redrawSoon(); }; el.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); el.blur(); } }; });
@@ -150,14 +303,19 @@ function addQ(parent, when) {
   const sibs = SV.questions.filter(x => x.parent === parent && (parent ? x.when === when : true));
   const after = sibs.length ? sibs[sibs.length - 1] : (parent ? qById(parent) : null);
   let idx = after ? SV.questions.indexOf(after) + 1 + (sibs.length ? descendants(after.id).length : 0) : SV.questions.length;
-  SV.questions.splice(idx, 0, q); SEL = q.id; save(); editor();
+  const f = focusId();
+  if (!parent && VIEW === "one" && f !== "start") { const blk = [qById(f), ...descendants(f)]; idx = Math.max(...blk.map(x => SV.questions.indexOf(x))) + 1; }
+  if (!parent && VIEW === "one" && f === "start") idx = SV.questions.findIndex(x => !x.parent) < 0 ? SV.questions.length : SV.questions.findIndex(x => !x.parent);
+  SV.questions.splice(idx, 0, q); SEL = q.id; PV = q.id;
+  if (!parent) { FOCUS = q.id; jset("focus:" + SV.id, q.id); }
+  save(); editor();
   const el = $(`[data-qt="${q.id}"]`); if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.focus(); document.execCommand("selectAll", false, null); }
   openBox(q.id, el);
 }
 
 /* ---------- floating edit box (one at a time, drag it, shrink it, tap off to close) ---------- */
 function openBox(id, anchor) {
-  const q = qById(id); if (!q) return; SEL = id;
+  const q = qById(id); if (!q) return; SEL = id; if (PV !== id) { PV = id; renderPreview(); }
   $$(".qc.sel").forEach(c => c.classList.remove("sel")); const card = $(`.qc[data-q="${id}"]`); if (card) card.classList.add("sel");
   const box = $("#box"); box.hidden = false;
   const e = q.extras || (q.extras = { note: false, photo: false, link: false });
@@ -178,7 +336,9 @@ function openBox(id, anchor) {
   </div>`;
   placeBox(anchor);
   const done = () => { save(); editor(); openBox(id, $(`.qc[data-q="${id}"] .tpill`)); };
-  $$(".tbtn", box).forEach(b => b.onclick = () => { changeType(q, b.dataset.type); done(); });
+  $$(".tbtn", box).forEach(b => { b.onclick = () => { changeType(q, b.dataset.type); done(); };
+    b.onmouseenter = () => { if (b.dataset.type !== q.type) renderPreview(tryType(q, b.dataset.type), "Trying “" + TYPES[b.dataset.type].name + "”. Click it to use it."); };
+    b.onmouseleave = () => renderPreview(); });
   $("#fbHelp").onchange = ev => { q.help = ev.target.value.trim(); done(); };
   if ($("#fbBoth")) $("#fbBoth").onchange = ev => { q.both = ev.target.checked; done(); };
   if ($("#fbOther")) $("#fbOther").onchange = ev => { q.other = ev.target.checked; save(); };
@@ -199,7 +359,9 @@ function placeBox(anchor) {
   box.classList.remove("dock");
   if (box.dataset.moved) return;
   const r = anchor ? anchor.getBoundingClientRect() : { right: window.innerWidth / 2, top: 120 };
-  const w = 360; let x = Math.min(window.innerWidth - w - 16, r.right + 24); if (x < 16) x = 16;
+  const w = 360; let x = Math.min(window.innerWidth - w - 16, r.right + 24);
+  const pv = $("#pvcol"); if (pv && pv.offsetParent && pv.getBoundingClientRect().top < window.innerHeight) { const L = pv.getBoundingClientRect().left; if (L > w + 40 && x + w > L - 12) x = L - w - 12; }
+  if (x < 16) x = 16;
   box.style.left = x + "px"; box.style.top = Math.max(70, Math.min(window.innerHeight - 420, r.top)) + "px";
 }
 function dragBox(box, handle) {
@@ -208,7 +370,7 @@ function dragBox(box, handle) {
     handle.onpointerup = () => { handle.onpointermove = null; }; };
 }
 function closeBox() { const b = $("#box"); if (b) { b.hidden = true; b.innerHTML = ""; } SEL = null; $$(".qc.sel").forEach(c => c.classList.remove("sel")); }
-document.addEventListener("pointerdown", e => { const b = $("#box"); if (!b || b.hidden) return; if (e.target.closest("#box, .qc, #modal")) return; closeBox(); });
+document.addEventListener("pointerdown", e => { const b = $("#box"); if (!b || b.hidden) return; if (e.target.closest("#box, .qc, #modal, #pvcol")) return; closeBox(); });
 
 function changeType(q, t) {
   const old = q.type, had = HAS_OPTIONS(old) || old === "scale";
