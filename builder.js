@@ -1,0 +1,344 @@
+/* Get to Know Me – the builder (for you, and later for each organization's admin) */
+let SURVEYS = [], SV = null, TAB = "surveys", PIN = jget("pin", ""), SEL = null, dirty = false;
+$("#brand").textContent = (CFG.title || "Get to Know Me") + " · Builder";
+
+/* ---------- load and save ---------- */
+async function boot() {
+  $("#app").innerHTML = `<div class="card center"><p class="muted">Loading…</p></div>`;
+  if (apiUrl()) {
+    if (!PIN) return pinGate();
+    try {
+      const j = await apiPost({ action: "allSurveys", key: PIN });
+      if (!j.ok && j.error === "PIN") { PIN = ""; jset("pin", ""); return pinGate("That PIN didn't match. Try again."); }
+      if (j.ok) { SURVEYS = j.surveys && j.surveys.length ? j.surveys : (jget("surveys", null) || starterSurveys()); if (j.settings) jset("emojis", !!j.settings.emojis); jset("surveys", SURVEYS); if (!j.surveys || !j.surveys.length) pushSoon(); }
+    } catch (e) { banner("Couldn't reach the sheet. Showing what's saved on this device; changes will send when it's back."); }
+  } else {
+    banner(`Not connected to a sheet yet. Everything saves on this device for now. <a href="#" data-go="settings">Connect a sheet</a>`);
+  }
+  if (!SURVEYS.length) SURVEYS = jget("surveys", null) || starterSurveys();
+  jset("surveys", SURVEYS);
+  SV = SURVEYS.find(s => s.id === jget("lastSurvey", "")) || SURVEYS[0];
+  render();
+}
+function pinGate(msg) {
+  $("#app").innerHTML = `<div class="card start"><h1>Builder</h1><p>Type the Editor PIN from the <b>Settings</b> tab of this site's Google Sheet. You only do this once on each device.</p>
+  <label class="field">Editor PIN<input id="pinIn" type="password" inputmode="numeric" autocomplete="off"></label><p class="bad sm">${esc(msg || "")}</p>
+  <button class="btn pri" id="pinGo">Open the builder</button></div>`;
+  const go = async () => { const v = $("#pinIn").value.trim(); if (!v) return; try { const j = await apiPost({ action: "check", key: v }); if (j.ok) { PIN = v; jset("pin", v); boot(); } else pinGate("That PIN didn't match. Try again."); } catch (e) { pinGate("Couldn't reach the sheet."); } };
+  $("#pinGo").onclick = go; $("#pinIn").onkeydown = e => { if (e.key === "Enter") go(); }; $("#pinIn").focus();
+}
+function banner(html) { $("#banner").innerHTML = html ? `<div class="banner">${html}</div>` : ""; $$("#banner [data-go]").forEach(a => a.onclick = e => { e.preventDefault(); setTab(a.dataset.go); }); }
+
+let pushT = null;
+function saved(state) { const s = $("#saveState"); s.textContent = state; s.className = "pill " + (state === "Saved" ? "" : state === "Saving…" ? "warn" : "bad"); }
+function save() { jset("surveys", SURVEYS); pushSoon(); }
+function pushSoon() {
+  if (!apiUrl() || !PIN) { saved("Saved"); return; }
+  saved("Saving…"); clearTimeout(pushT);
+  pushT = setTimeout(async () => {
+    try { const j = await apiPost({ action: "saveSurveys", key: PIN, surveys: SURVEYS }); saved(j.ok ? "Saved" : "Not saved"); if (!j.ok && j.msg) toast(j.msg); }
+    catch (e) { saved("Offline: saved on device"); }
+  }, 900);
+}
+window.addEventListener("beforeunload", () => { if (pushT && apiUrl() && PIN) { clearTimeout(pushT); apiPost({ action: "saveSurveys", key: PIN, surveys: SURVEYS }, true); } });
+
+/* ---------- tabs ---------- */
+$$("#tabs button").forEach(b => b.onclick = () => setTab(b.dataset.t));
+function setTab(t) { TAB = t; $$("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t)); closeBox(); render(); }
+function render() { if (TAB === "surveys") return surveysTab(); if (TAB === "responses") return responsesTab(); return settingsTab(); }
+
+/* ---------- Surveys tab ---------- */
+function shareLink(s) { return location.href.replace(/builder\.html.*$/, "") + "?s=" + encodeURIComponent(s.id); }
+function surveysTab() {
+  $("#app").innerHTML = `<div class="split">
+    <aside class="side">
+      <div class="side-h"><b>Surveys</b><button class="btn sm" id="newS">+ New</button></div>
+      <div id="sList">${SURVEYS.map(s => `<button class="slist ${s === SV ? "on" : ""} ${s.active === false ? "off" : ""}" data-id="${esc(s.id)}"><b>${esc(s.title)}</b><small>${esc(s.audience || "")}${s.active === false ? " · off" : ""}</small></button>`).join("")}</div>
+    </aside>
+    <section id="ed"></section></div>`;
+  $$(".slist").forEach(b => b.onclick = () => { SV = SURVEYS.find(s => s.id === b.dataset.id); jset("lastSurvey", SV.id); closeBox(); surveysTab(); });
+  $("#newS").onclick = () => { const s = { id: uid("s"), title: "New survey", intro: "Pick what fits you best. There are no wrong answers.", audience: "", active: true, askName: true, askGroup: false, questions: [Object.assign(blankQ("thisorthat"), { text: "This or that?" })] }; SURVEYS.push(s); SV = s; save(); surveysTab(); };
+  window.Sortable && new Sortable($("#sList"), { animation: 150, delay: 150, delayOnTouchOnly: true, onEnd: () => { const ids = $$("#sList .slist").map(b => b.dataset.id); SURVEYS.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); save(); } });
+  editor();
+}
+
+function editor() {
+  const s = SV; if (!s) { $("#ed").innerHTML = `<p class="muted">Make a survey to start.</p>`; return; }
+  const link = shareLink(s);
+  $("#ed").innerHTML = `<div class="card shead">
+      <h1 class="ce" contenteditable="true" data-f="title">${esc(s.title)}</h1>
+      <p class="ce muted" contenteditable="true" data-f="audience" data-ph="Who it's for (like Students, Staff, Families)">${esc(s.audience || "")}</p>
+      <p class="ce" contenteditable="true" data-f="intro" data-ph="A line people see before they start">${esc(s.intro || "")}</p>
+      <div class="row wrapr">
+        <label class="tog"><input type="checkbox" data-k="active" ${s.active !== false ? "checked" : ""}><span>Turned on</span></label>
+        <label class="tog"><input type="checkbox" data-k="askName" ${s.askName !== false ? "checked" : ""}><span>Ask their name</span></label>
+        <label class="tog"><input type="checkbox" data-k="askGroup" ${s.askGroup ? "checked" : ""}><span>Ask class, room or team</span></label>
+      </div>
+      <div class="sharerow"><input readonly value="${esc(link)}" id="shareIn"><button class="btn sm" id="copyLink">Copy link</button><a class="btn sm" target="_blank" href="${esc(link)}&preview=1">Preview</a>
+      <span class="sp"></span><button class="btn sm ghost" id="dupS">Duplicate</button><button class="btn sm ghost bad" id="delS">Delete survey</button></div>
+    </div>
+    <p class="muted sm howto">Tap words to change them. Drag cards and choices to move them. Tap a question's type button (or the dots) for more settings. Follow-ups show up only when someone picks that answer, then the survey goes on to the next big question.</p>
+    <div class="kids big" data-parent="" data-when="">${bigQs2(s).map(q => qCard(q)).join("")}</div>
+    <button class="btn pri addbig" data-add-parent="" data-add-when="">+ Add a big question</button>`;
+  // survey fields
+  $$("#ed .shead .ce").forEach(el => { el.onblur = () => { s[el.dataset.f] = el.textContent.trim(); save(); if (el.dataset.f === "title" || el.dataset.f === "audience") $$(".slist.on b, .slist.on small").length && refreshSide(); }; el.onkeydown = e => { if (e.key === "Enter" && el.tagName === "H1") { e.preventDefault(); el.blur(); } }; });
+  $$("#ed .shead [data-k]").forEach(c => c.onchange = () => { s[c.dataset.k] = c.checked; save(); refreshSide(); });
+  $("#copyLink").onclick = () => { navigator.clipboard.writeText(link).then(() => toast("Link copied")); };
+  $("#dupS").onclick = () => { const c = JSON.parse(JSON.stringify(s)); c.id = uid("s"); c.title = s.title + " (copy)"; const map = {}; c.questions.forEach(q => { map[q.id] = uid("q"); }); c.questions.forEach(q => { q.id = map[q.id]; if (q.parent) q.parent = map[q.parent]; }); SURVEYS.push(c); SV = c; save(); surveysTab(); };
+  $("#delS").onclick = () => confirmBox(`Delete "${s.title}"? Its answers stay in the sheet.`, "Delete", () => { SURVEYS = SURVEYS.filter(x => x !== s); SV = SURVEYS[0] || null; save(); surveysTab(); });
+  wireTree();
+}
+function refreshSide() { const b = $(`.slist[data-id="${CSS.escape(SV.id)}"]`); if (b) { b.querySelector("b").textContent = SV.title; b.querySelector("small").textContent = (SV.audience || "") + (SV.active === false ? " · off" : ""); b.classList.toggle("off", SV.active === false); } }
+function bigQs2(s) { return s.questions.filter(q => !q.parent); }
+function kidsOf(q, when) { return SV.questions.filter(x => x.parent === q.id && x.when === when); }
+
+function qCard(q) {
+  const t = TYPES[q.type] || TYPES.text;
+  const opts = HAS_OPTIONS(q.type);
+  const branches = [];
+  if (opts) q.options.forEach(o => branches.push({ when: o.id, label: "If they pick “" + o.label + "”" }));
+  if (q.type === "thisorthat" && q.both) { branches.push({ when: "both", label: "If they pick “Both”" }); branches.push({ when: "neither", label: "If they pick “Neither”" }); }
+  branches.push({ when: "*", label: opts ? "After any answer" : "After they answer" });
+  return `<div class="qc ${q.hidden ? "hid" : ""} ${q.parent ? "" : "isbig"} ${SEL === q.id ? "sel" : ""}" data-q="${q.id}">
+    <div class="qh">
+      <span class="grip" title="Drag to move">⋮⋮</span>
+      <button class="tpill" data-edit="${q.id}">${esc(t.name)}</button>
+      ${q.parent ? "" : `<span class="bigtag">Big question</span>`}
+      <span class="sp"></span>
+      <button class="mini" data-hide="${q.id}" title="${q.hidden ? "Show" : "Hide"}">${q.hidden ? "Show" : "Hide"}</button>
+      <button class="mini" data-edit="${q.id}" title="More settings">•••</button>
+      <button class="mini x" data-del="${q.id}" title="Remove">×</button>
+    </div>
+    <div class="qt ce" contenteditable="true" data-qt="${q.id}">${esc(q.text)}</div>
+    ${q.help ? `<div class="qhelp ce muted" contenteditable="true" data-qhelp="${q.id}">${esc(q.help)}</div>` : ""}
+    ${opts ? `<div class="opts" data-opts="${q.id}">${q.options.map(o => `<span class="ochip" data-o="${o.id}">${o.img ? `<img src="${esc(o.img)}" alt="">` : ""}${o.emoji && emojisOn() ? `<i>${esc(o.emoji)}</i>` : ""}<span class="ce" contenteditable="true" data-ol="${q.id}|${o.id}">${esc(o.label)}</span>${q.type === "thisorthat" ? "" : `<button class="ox" data-odel="${q.id}|${o.id}" title="Remove">×</button>`}</span>`).join("")}${q.type === "thisorthat" ? "" : `<button class="ochip add" data-oadd="${q.id}">+ choice</button>`}</div>` : ""}
+    ${q.type === "scale" ? `<div class="opts scl"><span class="ochip"><span class="ce" contenteditable="true" data-ol="${q.id}|${q.options[0].id}">${esc(q.options[0].label)}</span></span><span class="muted">1 to 5</span><span class="ochip"><span class="ce" contenteditable="true" data-ol="${q.id}|${q.options[1].id}">${esc(q.options[1].label)}</span></span></div>` : ""}
+    ${extrasLine(q)}
+    <div class="branches">${branches.map(b => { const ks = kidsOf(q, b.when); return `<div class="br ${ks.length ? "has" : ""}"><div class="br-h"><span>${esc(b.label)}</span><button class="link" data-add-parent="${q.id}" data-add-when="${b.when}">+ follow-up</button></div><div class="kids" data-parent="${q.id}" data-when="${b.when}">${ks.map(k => qCard(k)).join("")}</div></div>`; }).join("")}</div>
+  </div>`;
+}
+function extrasLine(q) {
+  const e = q.extras || {}; const on = [e.note && "a note", e.photo && "photos", e.link && "links"].filter(Boolean);
+  const more = [q.type === "thisorthat" && q.both ? "Both / Neither buttons" : ""].filter(Boolean);
+  return on.length || more.length ? `<p class="muted sm xl">${on.length ? "They can also add " + on.join(", ") + "." : ""} ${more.join(" ")}</p>` : "";
+}
+
+function wireTree() {
+  const ed = $("#ed");
+  $$("[data-qt]", ed).forEach(el => { el.onblur = () => { const q = qById(el.dataset.qt); q.text = el.textContent.trim() || "Question"; save(); }; el.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); el.blur(); } }; });
+  $$("[data-qhelp]", ed).forEach(el => { el.onblur = () => { qById(el.dataset.qhelp).help = el.textContent.trim(); save(); }; });
+  $$("[data-ol]", ed).forEach(el => { el.onblur = () => { const [qid, oid] = el.dataset.ol.split("|"); const o = qById(qid).options.find(x => x.id === oid); o.label = el.textContent.trim() || "Choice"; save(); $$(`.br-h span`).length && redrawSoon(); }; el.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); el.blur(); } }; });
+  $$("[data-odel]", ed).forEach(b => b.onclick = () => { const [qid, oid] = b.dataset.odel.split("|"); const q = qById(qid); const kids = SV.questions.filter(x => x.parent === qid && x.when === oid); const go = () => { q.options = q.options.filter(x => x.id !== oid); kids.forEach(k => removeQ(k.id)); save(); editor(); }; kids.length ? confirmBox(`That choice has ${kids.length} follow-up${kids.length > 1 ? "s" : ""}. Remove them too?`, "Remove", go) : go(); });
+  $$("[data-oadd]", ed).forEach(b => b.onclick = () => { const q = qById(b.dataset.oadd); const o = { id: uid("o"), label: "New choice" }; q.options.push(o); save(); editor(); const el = $(`[data-ol="${q.id}|${o.id}"]`); if (el) { el.focus(); document.execCommand("selectAll", false, null); } });
+  $$("[data-add-parent]").forEach(b => b.onclick = () => addQ(b.dataset.addParent, b.dataset.addWhen));
+  $$("[data-del]", ed).forEach(b => b.onclick = () => { const q = qById(b.dataset.del); const n = descendants(q.id).length; confirmBox(n ? `Remove this question and its ${n} follow-up${n > 1 ? "s" : ""}?` : "Remove this question?", "Remove", () => { removeQ(q.id); save(); closeBox(); editor(); }); });
+  $$("[data-hide]", ed).forEach(b => b.onclick = () => { const q = qById(b.dataset.hide); q.hidden = !q.hidden; save(); editor(); });
+  $$("[data-edit]", ed).forEach(b => b.onclick = e => { e.stopPropagation(); openBox(b.dataset.edit, b); });
+  // drag to reorder: questions inside the same spot, choices inside the same question
+  $$(".kids", ed).forEach(k => window.Sortable && new Sortable(k, { group: "k" + k.dataset.parent + k.dataset.when, handle: ".qh", filter: "button", preventOnFilter: false, animation: 150, delay: 120, delayOnTouchOnly: true, onEnd: () => reorderSlot($$(":scope > .qc", k).map(c => c.dataset.q)) }));
+  $$(".opts[data-opts]", ed).forEach(k => window.Sortable && new Sortable(k, { draggable: ".ochip:not(.add)", filter: ".ce,.ox", preventOnFilter: false, animation: 150, delay: 120, delayOnTouchOnly: true, onEnd: () => { const q = qById(k.dataset.opts); const ids = $$(".ochip[data-o]", k).map(c => c.dataset.o); q.options.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); save(); editor(); } }));
+}
+let rdT = null; function redrawSoon() { clearTimeout(rdT); rdT = setTimeout(() => { if (!document.activeElement || !document.activeElement.isContentEditable) editor(); }, 250); }
+function qById(id) { return SV.questions.find(q => q.id === id); }
+function descendants(id) { const out = []; const walk = p => SV.questions.filter(x => x.parent === p).forEach(x => { out.push(x); walk(x.id); }); walk(id); return out; }
+function removeQ(id) { const gone = new Set([id, ...descendants(id).map(x => x.id)]); SV.questions = SV.questions.filter(q => !gone.has(q.id)); if (gone.has(SEL)) SEL = null; }
+function reorderSlot(ids) { const slots = SV.questions.map((q, i) => ids.includes(q.id) ? i : -1).filter(i => i >= 0); const byId = Object.fromEntries(SV.questions.map(q => [q.id, q])); ids.forEach((id, k) => { SV.questions[slots[k]] = byId[id]; }); save(); }
+function addQ(parent, when) {
+  const q = blankQ(parent ? "choose" : "thisorthat", parent, parent ? when : "");
+  q.text = parent ? "Follow-up question" : "This or that?";
+  // put it after the last question in that spot (or after its parent)
+  const sibs = SV.questions.filter(x => x.parent === parent && (parent ? x.when === when : true));
+  const after = sibs.length ? sibs[sibs.length - 1] : (parent ? qById(parent) : null);
+  let idx = after ? SV.questions.indexOf(after) + 1 + (sibs.length ? descendants(after.id).length : 0) : SV.questions.length;
+  SV.questions.splice(idx, 0, q); SEL = q.id; save(); editor();
+  const el = $(`[data-qt="${q.id}"]`); if (el) { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.focus(); document.execCommand("selectAll", false, null); }
+  openBox(q.id, el);
+}
+
+/* ---------- floating edit box (one at a time, drag it, shrink it, tap off to close) ---------- */
+function openBox(id, anchor) {
+  const q = qById(id); if (!q) return; SEL = id;
+  $$(".qc.sel").forEach(c => c.classList.remove("sel")); const card = $(`.qc[data-q="${id}"]`); if (card) card.classList.add("sel");
+  const box = $("#box"); box.hidden = false;
+  const e = q.extras || (q.extras = { note: false, photo: false, link: false });
+  const parents = SV.questions.filter(x => x.id !== q.id && !descendants(q.id).some(d => d.id === x.id));
+  const spots = [`<option value="|">Make it a big question</option>`].concat(parents.flatMap(p => { const list = (HAS_OPTIONS(p.type) ? p.options.map(o => [o.id, "picks “" + o.label + "”"]) : []).concat([["*", "any answer"]]); return list.map(([w, l]) => `<option value="${p.id}|${w}" ${q.parent === p.id && q.when === w ? "selected" : ""}>After “${esc(p.text.slice(0, 40))}” → ${esc(l)}</option>`); }));
+  box.innerHTML = `<div class="fb-h"><b>Question settings</b><span class="sp"></span><button class="mini" id="fbMin" title="Shrink">–</button><button class="mini" id="fbX" title="Close">×</button></div>
+  <div class="fb-b">
+    <p class="lab">Type</p>
+    <div class="tgrid">${Object.entries(TYPES).map(([k, t]) => `<button class="tbtn ${q.type === k ? "on" : ""}" data-type="${k}"><b>${t.name}</b><small>${t.hint}</small></button>`).join("")}</div>
+    <label class="field">Helper line (optional)<input id="fbHelp" value="${esc(q.help || "")}" placeholder="Shows under the question"></label>
+    ${q.type === "thisorthat" ? `<label class="tog"><input type="checkbox" id="fbBoth" ${q.both ? "checked" : ""}><span>Add Both and Neither buttons</span></label>` : ""}
+    ${q.type === "choose" || q.type === "multi" ? `<label class="tog"><input type="checkbox" id="fbOther" ${q.other !== false ? "checked" : ""}><span>Show a "Something else?" box</span></label>` : ""}
+    <p class="lab">They can also add</p>
+    <div class="row wrapr">${q.type !== "longtext" ? `<label class="tog"><input type="checkbox" data-x="note" ${e.note ? "checked" : ""}><span>A note</span></label>` : ""}${q.type !== "photos" ? `<label class="tog"><input type="checkbox" data-x="photo" ${e.photo ? "checked" : ""}><span>Photos</span></label>` : ""}${q.type !== "links" ? `<label class="tog"><input type="checkbox" data-x="link" ${e.link ? "checked" : ""}><span>Links or videos</span></label>` : ""}</div>
+    ${HAS_OPTIONS(q.type) ? `<p class="lab">Pictures on choices (optional)</p>${q.options.map(o => `<div class="oimg"><span>${esc(o.label)}</span>${o.img ? `<img src="${esc(o.img)}" alt="">` : ""}<input data-oimg="${o.id}" value="${esc(o.img || "")}" placeholder="Paste a picture link">${apiUrl() && PIN ? `<label class="btn sm">Upload<input type="file" accept="image/*" hidden data-oup="${o.id}"></label>` : ""}${emojisOn() ? `<input class="em" data-oem="${o.id}" value="${esc(o.emoji || "")}" placeholder="Emoji" maxlength="4">` : ""}</div>`).join("")}` : ""}
+    <label class="field">Where it shows up<select id="fbMove">${spots.join("")}</select></label>
+    <div class="row"><button class="btn sm" id="fbDup">Duplicate</button><button class="btn sm" id="fbHide">${q.hidden ? "Show it" : "Hide it"}</button><span class="sp"></span><button class="btn sm bad" id="fbDel">Remove</button></div>
+  </div>`;
+  placeBox(anchor);
+  const done = () => { save(); editor(); openBox(id, $(`.qc[data-q="${id}"] .tpill`)); };
+  $$(".tbtn", box).forEach(b => b.onclick = () => { changeType(q, b.dataset.type); done(); });
+  $("#fbHelp").onchange = ev => { q.help = ev.target.value.trim(); done(); };
+  if ($("#fbBoth")) $("#fbBoth").onchange = ev => { q.both = ev.target.checked; done(); };
+  if ($("#fbOther")) $("#fbOther").onchange = ev => { q.other = ev.target.checked; save(); };
+  $$("[data-x]", box).forEach(c => c.onchange = () => { e[c.dataset.x] = c.checked; done(); });
+  $$("[data-oimg]", box).forEach(i => i.onchange = () => { q.options.find(o => o.id === i.dataset.oimg).img = i.value.trim(); done(); });
+  $$("[data-oem]", box).forEach(i => i.onchange = () => { q.options.find(o => o.id === i.dataset.oem).emoji = i.value.trim(); done(); });
+  $$("[data-oup]", box).forEach(i => i.onchange = async () => { const f = i.files[0]; if (!f) return; toast("Uploading…"); try { const data = await shrinkImage(f, 900); const j = await apiPost({ action: "choicePic", key: PIN, file: f.name, data }); if (j.ok) { q.options.find(o => o.id === i.dataset.oup).img = j.thumb || j.url; done(); } else toast("Couldn't upload"); } catch (er) { toast("Couldn't upload"); } });
+  $("#fbMove").onchange = ev => { const [p, w] = ev.target.value.split("|"); moveQ(q, p, w); done(); };
+  $("#fbDup").onclick = () => { const c = JSON.parse(JSON.stringify(q)); c.id = uid("q"); c.options.forEach(o => o.id = uid("o")); c.text += " (copy)"; SV.questions.splice(SV.questions.indexOf(q) + 1 + descendants(q.id).length, 0, c); SEL = c.id; save(); editor(); openBox(c.id, $(`.qc[data-q="${c.id}"] .tpill`)); };
+  $("#fbHide").onclick = () => { q.hidden = !q.hidden; done(); };
+  $("#fbDel").onclick = () => { const n = descendants(q.id).length; confirmBox(n ? `Remove this question and its ${n} follow-up${n > 1 ? "s" : ""}?` : "Remove this question?", "Remove", () => { removeQ(q.id); save(); closeBox(); editor(); }); };
+  $("#fbX").onclick = closeBox;
+  $("#fbMin").onclick = () => box.classList.toggle("min");
+  dragBox(box, $(".fb-h", box));
+}
+function placeBox(anchor) {
+  const box = $("#box"); if (window.innerWidth < 760) { box.style.left = ""; box.style.top = ""; box.classList.add("dock"); return; }
+  box.classList.remove("dock");
+  if (box.dataset.moved) return;
+  const r = anchor ? anchor.getBoundingClientRect() : { right: window.innerWidth / 2, top: 120 };
+  const w = 360; let x = Math.min(window.innerWidth - w - 16, r.right + 24); if (x < 16) x = 16;
+  box.style.left = x + "px"; box.style.top = Math.max(70, Math.min(window.innerHeight - 420, r.top)) + "px";
+}
+function dragBox(box, handle) {
+  handle.onpointerdown = e => { if (e.target.closest("button") || box.classList.contains("dock")) return; const sx = e.clientX - box.offsetLeft, sy = e.clientY - box.offsetTop; handle.setPointerCapture(e.pointerId);
+    handle.onpointermove = m => { box.style.left = (m.clientX - sx) + "px"; box.style.top = (m.clientY - sy) + "px"; box.dataset.moved = 1; };
+    handle.onpointerup = () => { handle.onpointermove = null; }; };
+}
+function closeBox() { const b = $("#box"); if (b) { b.hidden = true; b.innerHTML = ""; } SEL = null; $$(".qc.sel").forEach(c => c.classList.remove("sel")); }
+document.addEventListener("pointerdown", e => { const b = $("#box"); if (!b || b.hidden) return; if (e.target.closest("#box, .qc, #modal")) return; closeBox(); });
+
+function changeType(q, t) {
+  const old = q.type, had = HAS_OPTIONS(old) || old === "scale";
+  q.type = t;
+  if (t === "thisorthat") {
+    if (had && q.options.length >= 2 && HAS_OPTIONS(old)) { q.options.slice(2).forEach(o => SV.questions.filter(x => x.parent === q.id && x.when === o.id).forEach(x => x.when = "*")); q.options = q.options.slice(0, 2); }
+    else if (had && q.options.length >= 2) { /* from a scale: keep the two end labels */ }
+    else q.options = [{ id: uid("o"), label: "This" }, { id: uid("o"), label: "That" }];
+  }
+  else if (t === "choose" || t === "multi") { if (!had || !q.options.length) q.options = blankQ(t).options; }
+  else if (t === "scale") { q.options = [{ id: uid("o"), label: "Not at all" }, { id: uid("o"), label: "A lot" }]; }
+  if (!HAS_OPTIONS(t)) { SV.questions.filter(x => x.parent === q.id && x.when !== "*").forEach(x => x.when = "*"); if (t !== "scale") q.options = []; }
+}
+function moveQ(q, parent, when) {
+  const block = [q, ...descendants(q.id)];
+  SV.questions = SV.questions.filter(x => !block.includes(x));
+  q.parent = parent || ""; q.when = parent ? when : "";
+  const sibs = SV.questions.filter(x => x.parent === q.parent && (parent ? x.when === q.when : true));
+  const after = sibs.length ? sibs[sibs.length - 1] : (parent ? SV.questions.find(x => x.id === parent) : null);
+  const idx = after ? SV.questions.indexOf(after) + 1 + (sibs.length ? descendants(after.id).length : 0) : SV.questions.length;
+  SV.questions.splice(idx, 0, ...block);
+}
+
+/* ---------- small pop-up ---------- */
+function confirmBox(msg, yes, fn) {
+  const m = $("#modal"); m.hidden = false;
+  m.innerHTML = `<div class="mcard"><p>${esc(msg)}</p><div class="row"><span class="sp"></span><button class="btn" id="mNo">Cancel</button><button class="btn pri bad" id="mYes">${esc(yes)}</button></div></div>`;
+  $("#mNo").onclick = () => m.hidden = true; $("#mYes").onclick = () => { m.hidden = true; fn(); };
+}
+function showModal(html) { const m = $("#modal"); m.hidden = false; m.innerHTML = `<div class="mcard wide"><button class="mini x mclose" id="mX">×</button>${html}</div>`; $("#mX").onclick = () => m.hidden = true; m.onclick = e => { if (e.target === m) m.hidden = true; }; }
+
+/* ---------- Responses tab ---------- */
+let RESP = null, RFILTER = "";
+async function responsesTab() {
+  $("#app").innerHTML = `<div class="card center"><p class="muted">Loading answers…</p></div>`;
+  RESP = jget("responses", []);
+  let from = "this device";
+  if (apiUrl() && PIN) { try { const j = await apiPost({ action: "responses", key: PIN }); if (j.ok) { RESP = j.responses; from = "the sheet"; } } catch (e) {} }
+  drawResp(from);
+}
+function drawResp(from) {
+  const list = RESP.filter(r => !RFILTER || r.survey === RFILTER);
+  const sv = id => SURVEYS.find(s => s.id === id);
+  $("#app").innerHTML = `<div class="card">
+    <div class="row wrapr"><h2 style="margin:0">Responses</h2><span class="muted sm">from ${from}</span><span class="sp"></span>
+    <select id="rf"><option value="">All surveys</option>${SURVEYS.map(s => `<option value="${esc(s.id)}" ${RFILTER === s.id ? "selected" : ""}>${esc(s.title)}</option>`).join("")}</select>
+    <button class="btn sm" id="rSum">Results</button><button class="btn sm" id="rCsv">Download CSV</button></div>
+    ${list.length ? `<table class="rt"><thead><tr><th>Name</th><th>Survey</th><th>Group</th><th>Started</th><th>Status</th><th></th></tr></thead><tbody>${list.map(r => `<tr data-r="${esc(r.id)}"><td><b>${esc(r.name || "(no name)")}</b></td><td>${esc((sv(r.survey) || {}).title || r.surveyTitle || r.survey)}</td><td>${esc(r.group || "")}</td><td>${esc(new Date(r.started).toLocaleDateString())}</td><td>${r.finished ? "Finished" : "Partway"}</td><td><button class="btn sm" data-open="${esc(r.id)}">Open</button></td></tr>`).join("")}</tbody></table>` : `<p class="muted">No answers yet. Share a survey's link from the Surveys tab.</p>`}
+  </div>`;
+  $("#rf").onchange = e => { RFILTER = e.target.value; drawResp(from); };
+  $$("[data-open]").forEach(b => b.onclick = () => openResp(RESP.find(r => r.id === b.dataset.open)));
+  $("#rCsv").onclick = () => csv(list);
+  $("#rSum").onclick = () => results(list);
+}
+function openResp(r) {
+  const s = SURVEYS.find(x => x.id === r.survey);
+  if (!s) return showModal(`<p>This survey was deleted, so the page can't be drawn. The answers are still in the sheet.</p>`);
+  showModal(`<h2>${esc(r.name || "(no name)")}</h2><p class="muted">${esc(s.title)}${r.group ? " · " + esc(r.group) : ""} · ${esc(new Date(r.started).toLocaleString())}</p>${aboutMe(s, r)}
+  <div class="row"><button class="btn" onclick="window.print()">Print</button><span class="sp"></span><button class="btn bad" id="rDel">Delete these answers</button></div>`);
+  $("#rDel").onclick = () => confirmBox(`Delete ${r.name || "these"}'s answers? This can't be undone.`, "Delete", async () => {
+    RESP = RESP.filter(x => x.id !== r.id); jset("responses", jget("responses", []).filter(x => x.id !== r.id));
+    if (apiUrl() && PIN) { try { await apiPost({ action: "deleteResponse", key: PIN, id: r.id }); } catch (e) {} }
+    $("#modal").hidden = true; drawResp(apiUrl() ? "the sheet" : "this device");
+  });
+}
+function results(list) {
+  const groups = SURVEYS.filter(s => !RFILTER || s.id === RFILTER).map(s => {
+    const rs = list.filter(r => r.survey === s.id); if (!rs.length) return "";
+    return `<h3>${esc(s.title)} <span class="muted sm">(${rs.length})</span></h3>` + s.questions.filter(q => HAS_OPTIONS(q.type) || q.type === "scale").map(q => {
+      const counts = {}; let n = 0;
+      rs.forEach(r => { const a = (r.answers || {})[q.id]; if (!a || a.skipped) return; n++; (a.picked || []).forEach(p => counts[p] = (counts[p] || 0) + 1); if (a.scale) counts["s" + a.scale] = (counts["s" + a.scale] || 0) + 1; });
+      if (!n) return "";
+      const items = q.type === "scale" ? [1, 2, 3, 4, 5].map(k => [String(k), counts["s" + k] || 0]) : q.options.map(o => [o.label, counts[o.id] || 0]).concat(q.both ? [["Both", counts.both || 0], ["Neither", counts.neither || 0]] : []);
+      return `<div class="res"><p><b>${esc(q.text)}</b> <span class="muted sm">${n} answered</span></p>${items.map(([l, c]) => `<div class="bar"><span>${esc(l)}</span><i style="width:${Math.round(100 * c / n)}%"></i><b>${c}</b></div>`).join("")}</div>`;
+    }).join("");
+  }).join("");
+  showModal(`<h2>Results</h2>${groups || `<p class="muted">No answers to count yet.</p>`}`);
+}
+function csv(list) {
+  const rows = [["Name", "Group", "Survey", "Started", "Finished", "Question", "Answer", "Photos", "Links", "Note"]];
+  list.forEach(r => { const s = SURVEYS.find(x => x.id === r.survey); (r.path || []).forEach(id => { const q = s && s.questions.find(x => x.id === id); const a = (r.answers || {})[id]; if (!q || !a || a.skipped) return; rows.push([r.name, r.group, s.title, r.started, r.finished, q.text, answerWords(q, Object.assign({}, a, { note: "" })), (a.photos || []).map(p => p.url && !p.url.startsWith("data:") ? p.url : "").join(" "), (a.links || []).map(l => l.url).join(" "), a.note || ""]); }); });
+  const txt = rows.map(r => r.map(c => `"${String(c == null ? "" : c).replace(/"/g, '""')}"`).join(",")).join("\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "text/csv" })); a.download = "get-to-know-me-answers.csv"; a.click();
+}
+
+/* ---------- Settings tab ---------- */
+function settingsTab() {
+  const live = CFG.api || "";
+  $("#app").innerHTML = `<div class="card">
+    <h2>This copy</h2>
+    <p><b>${esc(CFG.title || "Get to Know Me")}</b> · ${CFG.copy === "main" || !CFG.copy ? "Main (the original)" : "Copy " + esc(CFG.copy)}${CFG.org ? " · " + esc(CFG.org) : ""}</p>
+    <h2>Google Sheet</h2>
+    <p>${apiUrl() ? `<span class="ok">Connected.</span> Surveys and answers save to the sheet, so your phone and computer match.` : `<span class="bad">Not connected.</span> Surveys and answers are saved on this device only.`}</p>
+    ${jget("apiOverride", "") ? `<p class="muted sm">This device is using a test link instead of the site's link. <a href="#" id="clrOv">Go back to the site's link</a></p>` : ""}
+    <label class="field">Sheet link for this device (the Apps Script web app link)<input id="ovIn" value="${esc(jget("apiOverride", "") || "")}" placeholder="${esc(live || "https://script.google.com/macros/s/…/exec")}"></label>
+    <div class="row"><button class="btn" id="ovSave">Use this link</button>${PIN ? `<button class="btn ghost" id="forget">Forget the PIN on this device</button>` : ""}</div>
+    ${!apiUrl() ? `<button class="btn pri" id="howto">Show me how to connect a sheet</button>` : ""}
+    <h2>Look</h2>
+    <label class="tog"><input type="checkbox" id="emo" ${emojisOn() ? "checked" : ""}><span>Let choices show emojis (off by default)</span></label>
+    <h2>Backups</h2>
+    <div class="row"><button class="btn" id="bk">Save a copy of all surveys</button><label class="btn">Load a copy<input type="file" accept=".json" id="ld" hidden></label><button class="btn ghost" id="starter">Add the starter surveys again</button></div>
+  </div>`;
+  if ($("#clrOv")) $("#clrOv").onclick = e => { e.preventDefault(); jset("apiOverride", ""); location.reload(); };
+  $("#ovSave").onclick = () => { jset("apiOverride", $("#ovIn").value.trim()); PIN = ""; jset("pin", ""); location.reload(); };
+  if ($("#forget")) $("#forget").onclick = () => { jset("pin", ""); location.reload(); };
+  if ($("#howto")) $("#howto").onclick = walkthrough;
+  $("#emo").onchange = async e => { jset("emojis", e.target.checked); if (apiUrl() && PIN) { try { await apiPost({ action: "setting", key: PIN, name: "Emojis", value: e.target.checked ? "On" : "Off" }); } catch (x) {} } toast("Saved"); };
+  $("#bk").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(SURVEYS, null, 1)], { type: "application/json" })); a.download = "get-to-know-me-surveys.json"; a.click(); };
+  $("#ld").onchange = async e => { try { const arr = JSON.parse(await e.target.files[0].text()); if (Array.isArray(arr)) { SURVEYS = arr; SV = SURVEYS[0]; save(); toast("Loaded"); } } catch (x) { toast("That file didn't work"); } };
+  $("#starter").onclick = () => { starterSurveys().forEach(s => { s.id = uid("s"); SURVEYS.push(s); }); save(); toast("Starter surveys added"); };
+}
+
+/* Visual one-step-at-a-time setup (for copies). Each step draws the screen with the spot to tap. */
+const STEPS = [
+  { t: "Make the sheet", d: "Go to sheets.new in Chrome. Name it (tap “Untitled spreadsheet” at the top left) something like “Get to Know Me – Main”.", screen: `<div class="mk-bar"><span class="hl">1 Untitled spreadsheet</span></div><div class="mk-grid"></div>` },
+  { t: "Open Apps Script", d: "Tap Extensions in the menu, then Apps Script. A new tab opens.", screen: `<div class="mk-menu"><span>File</span><span>Edit</span><span>View</span><span>Insert</span><span class="hl">1 Extensions</span></div><div class="mk-drop"><span class="hl">2 Apps Script</span><span>Add-ons</span><span>Macros</span></div>` },
+  { t: "Paste the code", d: "Delete what's in Code.gs. Open the code link below, copy all of it, paste it in, then tap the save icon.", screen: `<div class="mk-ed"><div class="mk-side"><span class="hl">Code.gs</span></div><div class="mk-code"><span class="hl">1 Paste here</span></div></div><div class="mk-tool"><span class="hl">2 Save</span></div>`, link: true },
+  { t: "Run setup", d: "Pick setup from the list next to Run, then tap Run. Google asks you to allow it: choose your account, then Advanced, then Go to (unsafe), then Allow. This makes the tabs and your Editor PIN.", screen: `<div class="mk-tool"><span class="hl">1 setup ▾</span><span class="hl">2 Run</span></div><div class="mk-pop">Authorization required<span class="hl">3 Review permissions → Allow</span></div>` },
+  { t: "Deploy it", d: "Tap Deploy (blue, top right), then New deployment. Tap the gear, pick Web app. Set Execute as: Me, and Who has access: Anyone. Tap Deploy.", screen: `<div class="mk-tool r"><span class="hl">1 Deploy ▾</span></div><div class="mk-pop"><b>New deployment</b><span class="hl">2 ⚙ Web app</span><span>Execute as: <b class="hl">3 Me</b></span><span>Who has access: <b class="hl">4 Anyone</b></span><span class="hl">5 Deploy</span></div>` },
+  { t: "Copy the link", d: "Copy the Web app link (it ends in /exec). Paste it in the box on this Settings tab and tap Use this link. Then type the Editor PIN from the sheet's Settings tab.", screen: `<div class="mk-pop"><b>Deployment successfully updated</b><span>Web app</span><span class="hl">1 https://script.google.com/macros/s/…/exec  Copy</span></div>` }
+];
+function walkthrough(i = 0) {
+  i = typeof i === "number" ? i : 0; const s = STEPS[i];
+  const code = location.href.replace(/builder\.html.*$/, "") + "apps-script/Code.gs";
+  showModal(`<p class="muted sm">Step ${i + 1} of ${STEPS.length}</p><h2>${esc(s.t)}</h2><div class="mock">${s.screen}</div><p>${esc(s.d)}</p>
+  ${s.link ? `<div class="sharerow"><input readonly value="${esc(code)}"><button class="btn sm" id="cpc">Copy</button><a class="btn sm" href="${esc(code)}" target="_blank">Open the code</a></div>` : ""}
+  <div class="row"><button class="btn" id="wB" ${i ? "" : "disabled"}>Back</button><span class="sp"></span><button class="btn pri" id="wN">${i === STEPS.length - 1 ? "Done" : "Next"}</button></div>`);
+  if ($("#cpc")) $("#cpc").onclick = () => navigator.clipboard.writeText(code).then(() => toast("Copied"));
+  $("#wB").onclick = () => walkthrough(i - 1);
+  $("#wN").onclick = () => i === STEPS.length - 1 ? ($("#modal").hidden = true) : walkthrough(i + 1);
+}
+
+boot();

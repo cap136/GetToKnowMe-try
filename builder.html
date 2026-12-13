@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Builder · Get to Know Me</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body class="build">
+<header class="top">
+  <a class="brand" href="./" id="brand">Get to Know Me</a>
+  <nav class="tabs" id="tabs">
+    <button data-t="surveys" class="on">Surveys</button>
+    <button data-t="responses">Responses</button>
+    <button data-t="settings">Settings</button>
+  </nav>
+  <div class="top-r"><span id="saveState" class="pill">Saved</span></div>
+</header>
+<div id="banner"></div>
+<main id="app" class="wrap wide"></main>
+<div id="box" class="fbox" hidden></div>
+<div id="modal" class="modal" hidden></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.2/Sortable.min.js"></script>
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script src="builder.js"></script>
+</body>
+</html>
