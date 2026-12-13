@@ -4,7 +4,7 @@
    title    – the name shown at the top of the site.
    org      – the organization this copy is for (blank on main). */
 window.GTKM = {
-  api: "",
+  api: "https://script.google.com/macros/s/AKfycbyNEHLu7bgQ5FhdVdAgIvdDji75If-byg39H8qyc2TJi52mdt-WWbjeaGfDG2mOnalIxA/exec",
   copy: "try",
   title: "Get to Know Me (my try)",
   org: ""
