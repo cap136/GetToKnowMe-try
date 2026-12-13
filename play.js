@@ -25,7 +25,7 @@ async function load() {
 
 function home() {
   $("#app").innerHTML = `<div class="hero"><h1>${esc(CFG.title || "Get to Know Me")}</h1><p class="muted">Pick a survey to start.</p></div>
-  <div class="grid">${SURVEYS.map(s => `<button class="card pick" data-id="${esc(s.id)}"><b>${esc(s.title)}</b><span class="muted">${esc(s.audience || "")}</span><span class="muted sm">${bigQs(s).length} big questions</span></button>`).join("") || `<p class="muted">No surveys are turned on yet.</p>`}</div>`;
+  <div class="grid">${SURVEYS.map(s => `<button class="card pick" data-id="${esc(s.id)}"><b>${esc(s.title)}</b><span class="muted">${esc(s.audience || "")}</span><span class="muted sm">${bigQs(s).length} questions</span></button>`).join("") || `<p class="muted">No surveys are turned on yet.</p>`}</div>`;
   $$(".pick").forEach(b => b.onclick = () => { SV = SURVEYS.find(s => s.id === b.dataset.id); history.replaceState(null, "", "?s=" + encodeURIComponent(SV.id) + (PREVIEW ? "&preview=1" : "")); startScreen(); });
 }
 
@@ -37,7 +37,7 @@ function startScreen() {
     ${SV.askName !== false ? `<label class="field">Your name<input id="nm" autocomplete="name" placeholder="First name is fine"></label>` : ""}
     ${SV.askGroup ? `<label class="field">${esc(SV.groupLabel || "Class, room or team")}<input id="gp"></label>` : ""}
     <div class="row"><button class="btn pri big" id="go">Start</button>${saved ? `<button class="btn" id="resume">Keep going where you left off</button>` : ""}</div>
-    <p class="muted sm">${bigQs(SV).length} big questions. Your answers open up more questions about what you like.</p>
+    <p class="muted sm">${bigQs(SV).length} questions. Your answers open up more questions about what you like.</p>
   </div>`;
   $("#go").onclick = () => {
     R = { id: uid("r"), survey: SV.id, surveyTitle: SV.title, name: ($("#nm") || {}).value || "", group: ($("#gp") || {}).value || "", started: new Date().toISOString(), finished: "", answers: {}, path: [], copy: CFG.copy || "main" };
@@ -62,7 +62,10 @@ function progress() {
   // the big question the person is inside of
   let top = cur; while (top && top.parent) top = qById(top.parent);
   const i = bigs.findIndex(b => top && b.id === top.id);
-  return `<div class="prog">${bigs.map((b, k) => `<span class="${k < i ? "done" : k === i ? "now" : ""}"></span>`).join("")}</div><p class="muted sm center">Big question ${i + 1} of ${bigs.length}${cur.parent ? " · follow-up" : ""}</p>`;
+  const topId = q => { let t = qById(q); while (t && t.parent) t = qById(t.parent); return t && t.id; };
+  const done = R.path.filter(id => topId(id) === top.id).length;
+  const ahead = pending.filter(id => id !== cur.id && topId(id) === top.id).length;
+  return progressHTML(SV, cur, done, ahead);
 }
 
 function draw() {
@@ -98,7 +101,7 @@ function draw() {
     <div class="qnav">
       <button class="btn ghost" id="back" ${hist.length ? "" : "disabled"}>Back</button>
       <span class="sp"></span>
-      ${cur.parent || pending.some(id => qById(id) && qById(id).parent) ? `<button class="btn ghost" id="skipBig">Skip to next big question</button>` : ""}
+      ${cur.parent || pending.some(id => qById(id) && qById(id).parent) ? `<button class="btn ghost" id="skipBig">${skipLabel()}</button>` : ""}
       <button class="btn ghost" id="skip">Skip</button>
       ${auto && !hasExtras(q) ? "" : `<button class="btn pri" id="nextB">Next</button>`}
     </div></div>`;
@@ -122,6 +125,7 @@ function draw() {
   if ($("#nextB")) $("#nextB").onclick = () => { collect(q, a); answered(); };
   const ti = $("#txt"); if (ti) { ti.focus(); if (T === "text") ti.onkeydown = e => { if (e.key === "Enter") { collect(q, a); answered(); } }; }
 }
+function skipLabel() { let t = cur; while (t && t.parent) t = qById(t.parent); const bigs = bigQs(SV), i = bigs.findIndex(b => t && b.id === t.id); return i >= 0 && i < bigs.length - 1 ? "Skip to question " + (i + 2) : "Skip to the end"; }
 function hasExtras(q) { return q.extras && (q.extras.note || q.extras.photo || q.extras.link); }
 function collect(q, a) {
   if ($("#txt")) a.text = $("#txt").value.trim();

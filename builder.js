@@ -133,10 +133,10 @@ function editor() {
     </div>`;
   const how = `<p class="muted sm howto">Tap words to change them. Tap a question to see it in the preview. Tap its type button (or the dots) for more settings. Follow-ups only show when someone picks that answer.</p>`;
   let body;
-  if (VIEW === "all") body = sheadHTML(s) + how + `<div class="kids big" data-parent="" data-when="">${bigs.map(q => qCard(q)).join("")}</div><button class="btn pri addbig" data-add-parent="" data-add-when="">+ Add a big question</button>`;
+  if (VIEW === "all") body = sheadHTML(s) + how + `<div class="kids big" data-parent="" data-when="">${bigs.map(q => qCard(q)).join("")}</div><button class="btn pri addbig" data-add-parent="" data-add-when="">+ Add a question</button>`;
   else if (f === "start") body = sheadHTML(s) + `<div class="row"><span class="sp"></span>${bigs.length ? `<button class="btn pri" id="edFirst">Go to question 1 ›</button>` : `<button class="btn pri addbig" data-add-parent="" data-add-when="">+ Add the first question</button>`}</div>`;
   else body = how + `<div class="kids big" data-parent="" data-when="">${qCard(qById(f))}</div>
-      <div class="row"><button class="btn addbig" data-add-parent="" data-add-when="">+ Add a big question after this one</button><span class="sp"></span>${at < ord.length - 1 ? `<button class="btn pri" id="edNext2">Next question ›</button>` : ""}</div>`;
+      <div class="row"><button class="btn addbig" data-add-parent="" data-add-when="">+ Add a question after this one</button><span class="sp"></span>${at < ord.length - 1 ? `<button class="btn pri" id="edNext2">Next question ›</button>` : ""}</div>`;
   $("#ed").innerHTML = head + body;
   $("#edPrev").onclick = () => setFocus(ord[at - 1]);
   $("#edNext").onclick = () => setFocus(ord[at + 1]);
@@ -180,7 +180,7 @@ function renderPreview(over, label) {
       ${s.askName !== false ? `<label class="field">Your name<input disabled placeholder="First name is fine"></label>` : ""}
       ${s.askGroup ? `<label class="field">${esc(s.groupLabel || "Class, room or team")}<input disabled></label>` : ""}
       <div class="row"><button class="btn pri big" id="pvGo">Start</button></div>
-      <p class="muted sm">${bigQs(s).length} big questions. Your answers open up more questions about what you like.</p></div>`;
+      <p class="muted sm">${bigQs(s).length} questions. Your answers open up more questions about what you like.</p></div>`;
     const o = $('.oli[data-f="start"]'); if (o) o.classList.add("pvon");
     $("#pvGo").onclick = () => { const b = bigQs(SV)[0]; if (b) pvGo(b.id); };
     return;
@@ -204,7 +204,10 @@ function renderPreview(over, label) {
   if (T === "links" || e.link) body += `<div class="lk">${T !== "links" ? `<p class="muted sm">Add a link (optional)</p>` : ""}<div class="lk-add"><input disabled placeholder="Paste a link"><button class="btn sm" disabled>Add</button></div></div>`;
   if (e.note && T !== "longtext") body += `<label class="field">Anything to add?<textarea rows="2" disabled></textarea></label>`;
   const bigs = bigQs(SV), top = topOf(qById(q.id) || q), bi = bigs.findIndex(b => top && b.id === top.id);
-  const prog = `<div class="prog">${bigs.map((b, k) => `<span class="${k < bi ? "done" : k === bi ? "now" : ""}"></span>`).join("")}</div><p class="muted sm center">${bi < 0 ? "Not shown: it's hidden" : `Big question ${bi + 1} of ${bigs.length}${q.parent ? " · follow-up" : ""}`}</p>`;
+  const topIdOf = x => { const t = topOf(qById(x)); return t && t.id; };
+  const pvDone = top ? [...new Set(PVBACK.filter(x => x !== "start" && x !== q.id && topIdOf(x) === top.id))].length : 0;
+  const pvAhead = over ? 0 : nextFollowUps(q).length;
+  const prog = progressHTML(SV, qById(q.id) || q, pvDone, pvAhead);
   const hiddenNote = (qById(q.id) || q).hidden || (top && top.hidden) ? `<p class="pv-try">Hidden: people won't see this one.</p>` : "";
   box.innerHTML = `${label ? `<p class="pv-try">${esc(label)}</p>` : ""}${hiddenNote}${prog}<div class="card q"><h2>${esc(q.text)}</h2>${q.help ? `<p class="muted">${esc(q.help)}</p>` : ""}${body}</div>${over ? "" : nextStrip(q)}`;
   if (over) return;
@@ -219,6 +222,12 @@ function renderPreview(over, label) {
   const ni = $("#pv #numIn"); if (ni) ni.oninput = () => { const a = PVANS[q.id] || (PVANS[q.id] = {}); a.num = ni.value; };
   $$("#pv [data-go]").forEach(b => b.onclick = () => pvGo(b.dataset.go));
 }
+function nextFollowUps(q) {
+  const picks = PVPICK[q.id] || [], isNew = NEW_TYPES.includes(q.type) && q.type !== "number";
+  const needsPick = HAS_OPTIONS(q.type) || q.type === "scale" || isNew;
+  const answered = isNew ? answeredAny(q, PVANS[q.id]) : picks.length > 0 || !needsPick;
+  return SV.questions.filter(x => !x.hidden && x.parent === q.id && (x.when === "*" ? answered : picks.includes(x.when)));
+}
 function nextStrip(q) {
   const picks = PVPICK[q.id] || [];
   const isNew = NEW_TYPES.includes(q.type) && q.type !== "number";
@@ -228,7 +237,7 @@ function nextStrip(q) {
   // after this one's follow-ups: the next big question
   const top = topOf(q), bigs = bigQs(SV), nb = bigs[bigs.findIndex(b => top && b.id === top.id) + 1];
   const items = fu.map(x => `<button class="pv-next fu" data-go="${x.id}"><small>Follow-up</small>${esc(x.text)}</button>`);
-  if (!q.parent || !fu.length) items.push(nb ? `<button class="pv-next" data-go="${nb.id}"><small>${fu.length ? "Then the next big question" : "Next big question"}</small>${esc(nb.text)}</button>` : `<div class="pv-next end"><small>Then</small>They're done and see their About Me page.</div>`);
+  if (!q.parent || !fu.length) items.push(nb ? `<button class="pv-next" data-go="${nb.id}"><small>${fu.length ? "Then question " : "Next: question "}${bigs.indexOf(nb) + 1}</small>${esc(nb.text)}</button>` : `<div class="pv-next end"><small>Then</small>They're done and see their About Me page.</div>`);
   return `<div class="pv-strip">${needsPick && !answered ? `<p class="muted sm">Tap an answer above to see where it leads.</p>` : ""}<p class="lab">Next they see</p>${items.join("")}</div>`;
 }
 function pvGo(id) {
@@ -254,7 +263,7 @@ function qCard(q) {
     <div class="qh">
       <span class="grip" title="Drag to move">⋮⋮</span>
       <button class="tpill" data-edit="${q.id}">${esc(t.name)}</button>
-      ${q.parent ? "" : `<span class="bigtag">Big question</span>`}
+      ${q.parent ? "" : `<span class="bigtag">Question ${bigQs2(SV).indexOf(q) + 1}</span>`}
       <span class="sp"></span>
       <button class="mini" data-hide="${q.id}" title="${q.hidden ? "Show" : "Hide"}">${q.hidden ? "Show" : "Hide"}</button>
       <button class="mini" data-edit="${q.id}" title="More settings">•••</button>
@@ -328,7 +337,7 @@ function openBox(id, anchor) {
   const box = $("#box"); box.hidden = false;
   const e = q.extras || (q.extras = { note: false, photo: false, link: false });
   const parents = SV.questions.filter(x => x.id !== q.id && !descendants(q.id).some(d => d.id === x.id));
-  const spots = [`<option value="|">Make it a big question</option>`].concat(parents.flatMap(p => { const list = (HAS_OPTIONS(p.type) ? p.options.map(o => [o.id, "picks “" + o.label + "”"]) : []).concat([["*", "any answer"]]); return list.map(([w, l]) => `<option value="${p.id}|${w}" ${q.parent === p.id && q.when === w ? "selected" : ""}>After “${esc(p.text.slice(0, 40))}” → ${esc(l)}</option>`); }));
+  const spots = [`<option value="|">Make it its own numbered question</option>`].concat(parents.flatMap(p => { const list = (HAS_OPTIONS(p.type) ? p.options.map(o => [o.id, "picks “" + o.label + "”"]) : []).concat([["*", "any answer"]]); return list.map(([w, l]) => `<option value="${p.id}|${w}" ${q.parent === p.id && q.when === w ? "selected" : ""}>After “${esc(p.text.slice(0, 40))}” → ${esc(l)}</option>`); }));
   box.innerHTML = `<div class="fb-h"><b>Question settings</b><span class="sp"></span><button class="mini" id="fbMin" title="Shrink">–</button><button class="mini" id="fbX" title="Close">×</button></div>
   <div class="fb-b">
     <p class="lab">Type</p>

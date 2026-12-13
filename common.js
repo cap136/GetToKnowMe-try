@@ -184,6 +184,18 @@ function followUps(survey, q, ans) {
 }
 function bigQs(survey) { return survey.questions.filter(x => !x.parent && !x.hidden); }
 
+/* Progress: one bar per numbered question, then small dots for that question's follow-ups (done, now, still coming) */
+function progressHTML(sv, q, done, ahead) {
+  const bigs = bigQs(sv); let top = q;
+  while (top && top.parent) top = sv.questions.find(x => x.id === top.parent);
+  const i = bigs.findIndex(b => top && b.id === top.id);
+  if (i < 0) return `<p class="muted sm center">Not shown: it's hidden</p>`;
+  const n = done + 1 + ahead;
+  return `<div class="prog">${bigs.map((b, k) => `<span class="${k < i ? "done" : k === i ? "now" : ""}"></span>`).join("")}</div>
+    <p class="qnum">Question ${i + 1} <span>of ${bigs.length}</span></p>
+    ${n > 1 ? `<div class="subdots" title="${done} of ${n} answered">${Array.from({ length: n }, (_, k) => `<i class="${k < done ? "done" : k === done ? "now" : ""}"></i>`).join("")}</div>` : ""}`;
+}
+
 /* Plain-words answer, for the sheet and the About Me page */
 function answerWords(q, a) {
   if (!a || a.skipped) return "";
